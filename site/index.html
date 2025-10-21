@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ミニ掲示板（書き込み＆閲覧のみ）</title>
+<style>
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans JP",sans-serif;max-width:720px;margin:40px auto;padding:0 16px}
+  h1{font-size:clamp(20px,4vw,28px)}
+  form{display:grid;gap:8px;margin:16px 0}
+  textarea{width:100%;min-height:96px}
+  .hp{position:absolute;left:-9999px;visibility:hidden} /* honey pot */
+  ul{list-style:none;padding:0}
+  li{border:1px solid #ddd;border-radius:12px;padding:12px 14px;margin:12px 0}
+  small{color:#666}
+  button{padding:8px 12px;border-radius:10px;border:1px solid #ccc;cursor:pointer}
+</style>
+</head>
+<body>
+  <h1>ミニ掲示板（書き込み＆閲覧のみ）</h1>
+
+  <form id="post-form">
+    <label>お名前（任意）
+      <input name="author" maxlength="32" placeholder="anonymous">
+    </label>
+    <label>ひとこと（最大500文字）
+      <textarea name="text" maxlength="500" required></textarea>
+    </label>
+    <input class="hp" name="website" autocomplete="off"> <!-- honey pot -->
+    <button type="submit">投稿</button>
+    <small id="msg"></small>
+  </form>
+
+  <section>
+    <h2>最新の投稿</h2>
+    <ul id="list"></ul>
+    <button id="more" hidden>さらに読む</button>
+  </section>
+
+<script>
+let cursor = null;
+
+async function fetchList(reset=false){
+  const url = new URL('/api/posts', location.origin);
+  if (!reset && cursor) url.searchParams.set('cursor', cursor);
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('list fetch failed');
+  const data = await res.json();
+
+  const ul = document.getElementById('list');
+  if (reset) ul.innerHTML = '';
+
+  for(const it of data.items){
+    const li = document.createElement('li');
+    const d = new Date(it.ts || 0);
+    li.innerHTML = `
+      <div>${escapeHtml(it.text).replace(/\n/g,'<br>')}</div>
+      <small>by ${escapeHtml(it.author||'anonymous')} • ${d.toLocaleString()}</small>
+    `;
+    ul.appendChild(li);
+  }
+
+  cursor = data.cursor || null;
+  document.getElementById('more').hidden = !cursor;
+}
+
+document.getElementById('more').addEventListener('click', () => fetchList(false));
+
+document.getElementById('post-form').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const fd = new FormData(e.currentTarget);
+  const payload = {
+    author: fd.get('author') || 'anonymous',
+    text: (fd.get('text')||'').toString(),
+    website: fd.get('website') || '' // honeypot
+  };
+
+  const msg = document.getElementById('msg');
+  msg.textContent = '送信中...';
+
+  const res = await fetch('/api/posts', {
+    method:'POST',
+    headers:{'content-type':'application/json'},
+    body: JSON.stringify(payload),
+  });
+
+  if(!res.ok){
+    const err = await res.json().catch(()=>({error:'unknown'}));
+    msg.textContent = '失敗: ' + (err.error || res.status);
+    return;
+  }
+  msg.textContent = '投稿しました';
+  e.currentTarget.reset();
+  cursor = null;
+  await fetchList(true);
+});
+
+// 初回ロード
+fetchList(true).catch(console.error);
+
+// XSS対策（最低限）
+function escapeHtml(s){
+  return s.replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+</script>
+</body>
+</html>
